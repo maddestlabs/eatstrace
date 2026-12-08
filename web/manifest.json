@@ -1,0 +1,9 @@
+{
+  "name": "EatsTrace — Raster to SVG",
+  "short_name": "EatsTrace",
+  "description": "Free, local, high-fidelity WebAssembly raster-to-SVG vectorizer.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0f1117",
+  "theme_color": "#5b8cff"
+}

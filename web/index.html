@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EatsTrace — Free Local Raster-to-SVG Vectorizer</title>
+  <meta name="description" content="Convert PNG, JPG, and AI-generated artwork into clean layered SVG vectors locally in your browser via WebAssembly. Free, private, zero uploads." />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">ET</div>
+      <div>
+        <h1>EatsTrace</h1>
+        <span class="subtitle">Free Local Raster &rarr; SVG &middot; WebAssembly &middot; Zero Uploads</span>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <div id="engine-status" class="status-pill loading">Loading WASM&hellip;</div>
+      <button id="btn-copy-svg" class="btn btn-secondary" disabled>Copy SVG</button>
+      <button id="btn-download-svg" class="btn btn-primary" disabled>Download .SVG</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="sidebar">
+      <section class="panel">
+        <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload or drop image">
+          <input id="file-input" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif" hidden />
+          <div class="dropzone-icon">&#8682;</div>
+          <div class="dropzone-text"><strong>Drop PNG / JPG / WebP</strong><br />or click / paste (Ctrl+V)</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Style Preset</h2>
+        <div class="preset-grid" id="preset-grid">
+          <button class="preset-btn active" data-preset="flat_vector">
+            <span class="preset-title">Flat Vector</span>
+            <span class="preset-desc">Bilateral + Cubic Bézier</span>
+          </button>
+          <button class="preset-btn" data-preset="low_poly">
+            <span class="preset-title">Low-Poly</span>
+            <span class="preset-desc">Median + Crisp Facets</span>
+          </button>
+          <button class="preset-btn" data-preset="badge">
+            <span class="preset-title">Badge / Logo</span>
+            <span class="preset-desc">Bold Clean Curves</span>
+          </button>
+          <button class="preset-btn" data-preset="embroidery">
+            <span class="preset-title">Embroidery</span>
+            <span class="preset-desc">Non-Overlapping Cuts</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Trace Settings</h2>
+
+        <label class="control">
+          <div class="control-head"><span>Colors</span><strong id="val-colors">12</strong></div>
+          <input id="opt-colors" type="range" min="2" max="24" step="1" value="12" />
+        </label>
+
+        <label class="control">
+          <div class="control-head"><span>Max Resolution</span><strong id="val-maxdim">1024 px</strong></div>
+          <input id="opt-maxdim" type="range" min="256" max="1536" step="128" value="1024" />
+        </label>
+
+        <label class="control">
+          <div class="control-head"><span>Curve Mode</span></div>
+          <select id="opt-curves">
+            <option value="bezier" selected>Smooth Cubic Bézier</option>
+            <option value="lines">Crisp Straight Polygons</option>
+          </select>
+        </label>
+
+        <label class="control">
+          <div class="control-head"><span>Pre-Filter</span></div>
+          <select id="opt-filter">
+            <option value="bilateral" selected>Oklab Bilateral (Illustrations)</option>
+            <option value="median">3&times;3 Median (Low-Poly / Sharp)</option>
+            <option value="none">None (Pixel-Exact)</option>
+          </select>
+        </label>
+
+        <label class="control">
+          <div class="control-head"><span>Curve Fit Tolerance</span><strong id="val-bezier">0.22</strong></div>
+          <input id="opt-bezier" type="range" min="0.06" max="0.60" step="0.02" value="0.22" />
+        </label>
+
+        <label class="control">
+          <div class="control-head"><span>Corner Angle</span><strong id="val-corner">48&deg;</strong></div>
+          <input id="opt-corner" type="range" min="20" max="110" step="2" value="48" />
+        </label>
+
+        <div class="toggles">
+          <label class="toggle">
+            <input id="opt-remove-bg" type="checkbox" checked />
+            <span>Remove border background</span>
+          </label>
+          <label class="toggle">
+            <input id="opt-backing" type="checkbox" checked />
+            <span>Backing silhouette (no white seams)</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="panel" id="palette-panel" hidden>
+        <h2>Traced Palette</h2>
+        <div id="palette-swatches" class="swatches"></div>
+      </section>
+    </aside>
+
+    <section class="stage-area">
+      <div class="stage-toolbar">
+        <div class="view-modes" id="view-modes">
+          <button class="mode-btn active" data-mode="split">Split Compare</button>
+          <button class="mode-btn" data-mode="vector">Vector Only</button>
+          <button class="mode-btn" data-mode="raster">Original Only</button>
+        </div>
+        <div class="stage-right">
+          <span id="trace-stats" class="stats-text">No image loaded</span>
+          <button id="btn-reset-view" class="btn btn-ghost">Reset View</button>
+        </div>
+      </div>
+
+      <div id="viewport" class="viewport">
+        <div id="empty-state" class="empty-state">
+          <p class="empty-title">Drop an image to vectorize locally</p>
+          <p class="empty-sub">Powered by the same C++20 Oklab + Schneider Bézier engine as EatsTrace CLI &amp; EatsDesign.</p>
+        </div>
+
+        <div id="canvas-stage" class="canvas-stage" hidden>
+          <div id="layer-vector" class="stage-layer"></div>
+          <div id="layer-raster" class="stage-layer raster-clip">
+            <img id="raster-img" alt="Original raster" draggable="false" />
+          </div>
+          <div id="split-handle" class="split-handle" title="Drag to compare">
+            <div class="split-knob">&harr;</div>
+          </div>
+        </div>
+
+        <div id="busy-overlay" class="busy-overlay" hidden>
+          <div class="spinner"></div>
+          <span>Tracing in WebAssembly&hellip;</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
