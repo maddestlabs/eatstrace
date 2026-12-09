@@ -42,17 +42,18 @@
   <div id="drop-overlay">DROP IMAGE TO VECTORIZE</div>
 
   <script>
+    function syncCanvasSize() {
+      var w = Math.max(320, window.innerWidth);
+      var h = Math.max(240, window.innerHeight);
+      if (Module._eatstrace_resize) Module._eatstrace_resize(w, h);
+    }
+
     var Module = {
       canvas: document.getElementById("canvas"),
-      onRuntimeInitialized: function () {
-        function syncSize() {
-          var w = Math.max(320, window.innerWidth);
-          var h = Math.max(240, window.innerHeight);
-          if (Module._eatstrace_resize) Module._eatstrace_resize(w, h);
-        }
-        window.addEventListener("resize", syncSize);
-        syncSize();
-      }
+      postRun: [function () {
+        window.addEventListener("resize", syncCanvasSize);
+        syncCanvasSize();
+      }]
     };
 
     function sendFileToWasm(file) {

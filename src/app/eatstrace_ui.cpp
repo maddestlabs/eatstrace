@@ -1,5 +1,5 @@
 #include "eatstrace_ui.hpp"
-#include "monospace_font_8x16.hpp"
+#include "terminus_aa_font.hpp"
 
 #define CLAY_IMPLEMENTATION
 #include "clay.h"
@@ -57,13 +57,14 @@ constexpr Clay_Color kColTrack     = { 20,  23,  30, 255 };
 constexpr int kCanvasCustomTag = 1;
 constexpr int kSwatchBaseTag   = 1000;
 
-Clay_Dimensions measure_text_8x16(Clay_StringSlice text, Clay_TextElementConfig* cfg, void* /*userData*/) {
+Clay_Dimensions measure_text_terminus(Clay_StringSlice text, Clay_TextElementConfig* cfg, void* /*userData*/) {
     const float scale = (cfg && cfg->fontSize > 0) ? (static_cast<float>(cfg->fontSize) / 16.0f) : 1.0f;
     const float spacing = (cfg ? static_cast<float>(cfg->letterSpacing) : 0.0f);
+    const float adv = static_cast<float>(font::kAdvanceX) * scale;
     const float w = text.length > 0
-        ? (static_cast<float>(text.length) * (8.0f * scale + spacing) - spacing)
+        ? (static_cast<float>(text.length) * (adv + spacing) - spacing)
         : 0.0f;
-    return { w, 16.0f * scale };
+    return { w, static_cast<float>(font::kGlyphH) * scale };
 }
 
 void clay_error_handler(Clay_ErrorData err) {
@@ -164,19 +165,26 @@ struct UIBatch {
     void push_text_atlas(const char* chars, int len, float x, float y, float font_size, float spacing, Clay_Color c) {
         if (!chars || len <= 0 || c.a <= 0.0f) return;
         const float scale = (font_size > 0.0f) ? (font_size / 16.0f) : 1.0f;
-        const float gw = 8.0f * scale;
-        const float gh = 16.0f * scale;
-        constexpr float kDu = 1.0f / 16.0f;
-        constexpr float kDv = 1.0f / 16.0f;
-        float cursor_x = x;
+        const float gw = static_cast<float>(font::kGlyphW) * scale;
+        const float gh = static_cast<float>(font::kGlyphH) * scale;
+        const float adv = static_cast<float>(font::kAdvanceX) * scale;
+        const float inv_w = 1.0f / static_cast<float>(font::kAtlasW);
+        const float inv_h = 1.0f / static_cast<float>(font::kAtlasH);
+        float cursor_x = std::floor(x);
+        const float base_y = std::floor(y);
         for (int i = 0; i < len; ++i) {
-            const uint8_t ch = static_cast<uint8_t>(chars[i]);
-            if (ch > 32) {
-                const float u0 = static_cast<float>(ch & 15u) * kDu;
-                const float v0 = static_cast<float>(ch >> 4) * kDv;
-                push_quad(cursor_x, y, gw, gh, c, u0, v0, u0 + kDu, v0 + kDv);
+            const int ch = static_cast<int>(static_cast<uint8_t>(chars[i]));
+            if (ch > font::kFirstChar && ch <= font::kLastChar) {
+                const int idx = ch - font::kFirstChar;
+                const int col = idx % font::kCols;
+                const int row = idx / font::kCols;
+                const float u0 = static_cast<float>(col * font::kCellW + font::kPad) * inv_w;
+                const float v0 = static_cast<float>(row * font::kCellH + font::kPad) * inv_h;
+                const float u1 = static_cast<float>(col * font::kCellW + font::kPad + font::kGlyphW) * inv_w;
+                const float v1 = static_cast<float>(row * font::kCellH + font::kPad + font::kGlyphH) * inv_h;
+                push_quad(std::floor(cursor_x), base_y, gw, gh, c, u0, v0, u1, v1);
             }
-            cursor_x += gw + spacing;
+            cursor_x += adv + spacing;
         }
     }
 
@@ -227,7 +235,7 @@ EatsTraceUI::EatsTraceUI() {
     clay_memory_.resize(mem_size);
     Clay_Arena arena = Clay_CreateArenaWithCapacityAndMemory(mem_size, clay_memory_.data());
     Clay_Initialize(arena, Clay_Dimensions{ 1280.0f, 800.0f }, Clay_ErrorHandler{ clay_error_handler, nullptr });
-    Clay_SetMeasureTextFunction(measure_text_8x16, nullptr);
+    Clay_SetMeasureTextFunction(measure_text_terminus, nullptr);
     clay_initialized_ = true;
 }
 
@@ -244,32 +252,23 @@ void EatsTraceUI::init_gl() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-    // Build 128x256 RGBA font atlas (16x16 grid of 8x16 glyphs) once
-    constexpr int kAtlasW = 128;
-    constexpr int kAtlasH = 256;
-    std::vector<uint8_t> atlas(static_cast<size_t>(kAtlasW) * kAtlasH * 4, 0);
-    for (int ch = 0; ch < 256; ++ch) {
-        const uint8_t* glyph = eatsbits::ui::getGlyph8x16Bitmap(static_cast<uint8_t>(ch));
-        const int gx = (ch & 15) * 8;
-        const int gy = (ch >> 4) * 16;
-        for (int row = 0; row < 16; ++row) {
-            const uint8_t bits = glyph[row];
-            for (int col = 0; col < 8; ++col) {
-                if (bits & (0x80u >> col)) {
-                    const size_t idx = (static_cast<size_t>(gy + row) * kAtlasW + (gx + col)) * 4;
-                    atlas[idx + 0] = 255;
-                    atlas[idx + 1] = 255;
-                    atlas[idx + 2] = 255;
-                    atlas[idx + 3] = 255;
-                }
-            }
-        }
+    // Unpack pre-baked 4-bit anti-aliased Terminus font atlas (160x120) into RGBA texture
+    constexpr int kAtlasW = font::kAtlasW;
+    constexpr int kAtlasH = font::kAtlasH;
+    constexpr int kPixels = kAtlasW * kAtlasH;
+    std::vector<uint8_t> atlas(static_cast<size_t>(kPixels) * 4, 255);
+    for (int i = 0; i < kPixels; i += 2) {
+        const uint8_t packed = font::kTerminusAtlas4Bit[i / 2];
+        const uint8_t a0 = static_cast<uint8_t>((packed & 0x0Fu) * 17u);
+        const uint8_t a1 = static_cast<uint8_t>((packed >> 4) * 17u);
+        atlas[static_cast<size_t>(i) * 4 + 3] = a0;
+        atlas[static_cast<size_t>(i + 1) * 4 + 3] = a1;
     }
     glGenTextures(1, &font_tex_);
     glBindTexture(GL_TEXTURE_2D, font_tex_);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, kAtlasW, kAtlasH, 0, GL_RGBA, GL_UNSIGNED_BYTE, atlas.data());
@@ -584,9 +583,9 @@ void EatsTraceUI::update_and_render(AppState& state,
             CLAY_AUTO_ID({
                 .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .layoutDirection = CLAY_LEFT_TO_RIGHT }
             }) {
-                CLAY_TEXT(make_clay_str(frame_strings_, label), CLAY_TEXT_CONFIG({ .textColor = kColMuted, .fontSize = 14 }));
+                CLAY_TEXT(make_clay_str(frame_strings_, label), CLAY_TEXT_CONFIG({ .textColor = kColMuted, .fontSize = 16 }));
                 CLAY_AUTO_ID({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1) } } }) {}
-                CLAY_TEXT(make_clay_str(frame_strings_, val_text), CLAY_TEXT_CONFIG({ .textColor = kColText, .fontSize = 14 }));
+                CLAY_TEXT(make_clay_str(frame_strings_, val_text), CLAY_TEXT_CONFIG({ .textColor = kColText, .fontSize = 16 }));
             }
             CLAY(track_id, {
                 .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(14) }, .padding = { 2, 2, 2, 2 } },
@@ -620,7 +619,7 @@ void EatsTraceUI::update_and_render(AppState& state,
         }) {
             CLAY_TEXT(make_clay_str(frame_strings_, label), CLAY_TEXT_CONFIG({
                 .textColor = active ? kColText : kColMuted,
-                .fontSize = 14
+                .fontSize = 16
             }));
         }
     };
@@ -651,7 +650,7 @@ void EatsTraceUI::update_and_render(AppState& state,
                           state.result.layers.size(),
                           static_cast<double>(state.svg_text.size()) / 1024.0,
                           state.trace_ms);
-            CLAY_TEXT(make_clay_str(frame_strings_, stats_buf), CLAY_TEXT_CONFIG({ .textColor = kColMuted, .fontSize = 14 }));
+            CLAY_TEXT(make_clay_str(frame_strings_, stats_buf), CLAY_TEXT_CONFIG({ .textColor = kColMuted, .fontSize = 16 }));
 
             CLAY_AUTO_ID({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1) } } }) {}
 
@@ -671,7 +670,7 @@ void EatsTraceUI::update_and_render(AppState& state,
                     .cornerRadius = CLAY_CORNER_RADIUS(5),
                     .border = { .color = primary ? kColAccentHi : kColBorder, .width = { 1, 1, 1, 1, 0 } }
                 }) {
-                    CLAY_TEXT(make_clay_str(frame_strings_, txt), CLAY_TEXT_CONFIG({ .textColor = fg, .fontSize = 14 }));
+                    CLAY_TEXT(make_clay_str(frame_strings_, txt), CLAY_TEXT_CONFIG({ .textColor = fg, .fontSize = 16 }));
                 }
             };
 
@@ -696,7 +695,7 @@ void EatsTraceUI::update_and_render(AppState& state,
                 .border = { .color = kColBorder, .width = { 0, 1, 0, 0, 0 } }
             }) {
                 // Presets
-                CLAY_TEXT(CLAY_STRING("STYLE PRESET"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 14 }));
+                CLAY_TEXT(CLAY_STRING("STYLE PRESET"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 16 }));
                 auto preset_row = [&](eatstrace::TracePreset p0, const char* n0, eatstrace::TracePreset p1, const char* n1) {
                     CLAY_AUTO_ID({
                         .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .childGap = 6, .layoutDirection = CLAY_LEFT_TO_RIGHT }
@@ -717,7 +716,7 @@ void EatsTraceUI::update_and_render(AppState& state,
                             }) {
                                 CLAY_TEXT(make_clay_str(frame_strings_, name), CLAY_TEXT_CONFIG({
                                     .textColor = active ? kColText : kColMuted,
-                                    .fontSize = 14
+                                    .fontSize = 16
                                 }));
                             }
                         };
@@ -729,7 +728,7 @@ void EatsTraceUI::update_and_render(AppState& state,
                 preset_row(eatstrace::TracePreset::BadgeSticker, "BADGE",       eatstrace::TracePreset::Embroidery, "EMBROIDERY");
 
                 // Sliders
-                CLAY_TEXT(CLAY_STRING("TRACE SETTINGS"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 14 }));
+                CLAY_TEXT(CLAY_STRING("TRACE SETTINGS"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 16 }));
 
                 char vbuf[32];
                 std::snprintf(vbuf, sizeof(vbuf), "%d", state.opts.max_colors);
@@ -767,7 +766,7 @@ void EatsTraceUI::update_and_render(AppState& state,
                 });
 
                 // Mode toggles
-                CLAY_TEXT(CLAY_STRING("PIPELINE"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 14 }));
+                CLAY_TEXT(CLAY_STRING("PIPELINE"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 16 }));
 
                 const bool is_bezier = (state.opts.curve_mode == eatstrace::CurveMode::CubicBezier);
                 toggle_btn("TglCurves", is_bezier ? "CURVES: CUBIC BEZIER" : "CURVES: STRAIGHT POLY", is_bezier, [&]() {
@@ -801,7 +800,7 @@ void EatsTraceUI::update_and_render(AppState& state,
                 });
 
                 // Palette swatches
-                CLAY_TEXT(CLAY_STRING("TRACED PALETTE"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 14 }));
+                CLAY_TEXT(CLAY_STRING("TRACED PALETTE"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 16 }));
                 CLAY_AUTO_ID({
                     .layout = {
                         .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
@@ -849,7 +848,7 @@ void EatsTraceUI::update_and_render(AppState& state,
                     }) {
                         CLAY_TEXT(make_clay_str(frame_strings_, label), CLAY_TEXT_CONFIG({
                             .textColor = active ? kColText : kColMuted,
-                            .fontSize = 14
+                            .fontSize = 16
                         }));
                     }
                 };

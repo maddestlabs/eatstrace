@@ -302,7 +302,14 @@ int main(int argc, char** argv) {
     glfwWindowHint(GLFW_STENCIL_BITS, 8);
     glfwWindowHint(GLFW_SAMPLES, 4);
 
-    g_window = glfwCreateWindow(1280, 800, "EatsTrace — Raster to SVG Studio", nullptr, nullptr);
+    int init_w = 1280;
+    int init_h = 800;
+#if defined(__EMSCRIPTEN__)
+    init_w = EM_ASM_INT({ return Math.max(320, window.innerWidth || 1280); });
+    init_h = EM_ASM_INT({ return Math.max(240, window.innerHeight || 800); });
+#endif
+
+    g_window = glfwCreateWindow(init_w, init_h, "EatsTrace — Raster to SVG Studio", nullptr, nullptr);
     if (!g_window) {
         std::fprintf(stderr, "Failed to create GLFW window\n");
         glfwTerminate();

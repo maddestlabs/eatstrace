@@ -68,7 +68,7 @@ if(EATSTRACE_BUILD_APP)
         add_executable(eatstrace
             src/app/main.cpp
             src/app/eatstrace_ui.cpp
-            src/app/monospace_font_8x16.cpp
+            src/app/terminus_aa_font.cpp
         )
         target_include_directories(eatstrace PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/third_party/clay
@@ -99,7 +99,7 @@ if(EATSTRACE_BUILD_APP)
         add_executable(eatstrace
             src/app/main.cpp
             src/app/eatstrace_ui.cpp
-            src/app/monospace_font_8x16.cpp
+            src/app/terminus_aa_font.cpp
         )
         target_include_directories(eatstrace PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/third_party/clay
