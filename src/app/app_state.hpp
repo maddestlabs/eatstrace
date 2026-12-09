@@ -16,6 +16,12 @@ enum class ViewMode : uint8_t {
     Raster
 };
 
+enum class MobileTab : uint8_t {
+    Presets = 0,
+    Trace,
+    Pipeline
+};
+
 struct FlattenedSubPath {
     std::vector<float> xy; // interleaved x, y in traced mm coordinates
 };
@@ -53,6 +59,10 @@ struct AppState {
     float pan_x = 0.0f;
     float pan_y = 0.0f;
     float split_ratio = 0.5f;
+
+    // Responsive mobile sheet state
+    MobileTab mobile_tab = MobileTab::Trace;
+    bool mobile_sheet_collapsed = false;
 
     // Status toast
     std::string toast_msg;

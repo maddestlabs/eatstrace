@@ -467,10 +467,12 @@ void EatsTraceUI::render_canvas_viewport(AppState& state, float vx, float vy, fl
     {
         UIBatch ov_solid;
         UIBatch ov_text;
-        const char* hint = "DROP PNG/JPG ANYWHERE  |  WHEEL: ZOOM  |  DRAG: PAN / SPLIT";
-        const int hint_len = static_cast<int>(std::strlen(hint));
-        const float hint_w = static_cast<float>(hint_len) * 7.0f;
-        ov_text.push_text_atlas(hint, hint_len, vx + (vw - hint_w) * 0.5f, vy + vh - 22.0f, 14.0f, 0.0f, { 130, 140, 162, 210 });
+        if (vw >= 460.0f) {
+            const char* hint = "DROP PNG/JPG ANYWHERE  |  WHEEL: ZOOM  |  DRAG: PAN / SPLIT";
+            const int hint_len = static_cast<int>(std::strlen(hint));
+            const float hint_w = static_cast<float>(hint_len) * 7.0f;
+            ov_text.push_text_atlas(hint, hint_len, vx + (vw - hint_w) * 0.5f, vy + vh - 22.0f, 14.0f, 0.0f, { 130, 140, 162, 210 });
+        }
 
         if (state.toast_timer > 0.0 && !state.toast_msg.empty()) {
             const float tw = static_cast<float>(state.toast_msg.size()) * 8.0f + 28.0f;
@@ -522,6 +524,13 @@ void EatsTraceUI::update_and_render(AppState& state,
         panning_canvas_ = false;
     }
 
+    // Responsive breakpoint: < 780px switches to stacked mobile layout + tabbed bottom sheet
+    const bool is_compact = (fb_w < 780.0f);
+    const float btn_h        = is_compact ? 32.0f : 26.0f;
+    const float top_btn_h    = is_compact ? 32.0f : 30.0f;
+    const float track_h      = is_compact ? 22.0f : 14.0f;
+    const float split_grab_r = is_compact ? 28.0f : 18.0f;
+
     // Canvas pan/zoom/split interaction (using previous frame's Clay canvas bounding box)
     const Clay_BoundingBox canvas_box = { canvas_x_, canvas_y_, canvas_w_, canvas_h_ };
     const bool over_canvas = pt_in_box(mouse_x, mouse_y, canvas_box);
@@ -533,10 +542,10 @@ void EatsTraceUI::update_and_render(AppState& state,
 
     if (just_pressed && over_canvas && active_slider_ < 0) {
         // Avoid grabbing canvas when clicking top-left overlay toolbar
-        const bool over_toolbar = (mouse_y < canvas_y_ + 44.0f && mouse_x < canvas_x_ + 420.0f);
+        const bool over_toolbar = (mouse_y < canvas_y_ + (is_compact ? 48.0f : 44.0f) && mouse_x < canvas_x_ + 420.0f);
         if (!over_toolbar) {
             const float split_x = canvas_x_ + canvas_w_ * state.split_ratio;
-            if (state.view_mode == ViewMode::Split && std::abs(mouse_x - split_x) < 18.0f) {
+            if (state.view_mode == ViewMode::Split && std::abs(mouse_x - split_x) < split_grab_r) {
                 dragging_split_ = true;
             } else {
                 panning_canvas_ = true;
@@ -556,9 +565,12 @@ void EatsTraceUI::update_and_render(AppState& state,
 
     // Prepare Clay frame
     frame_strings_.clear();
-    frame_strings_.reserve(64);
+    frame_strings_.reserve(96);
     Clay_SetLayoutDimensions(Clay_Dimensions{ fb_w, fb_h });
     Clay_SetPointerState(Clay_Vector2{ mouse_x, mouse_y }, mouse_down);
+    const float ui_scroll_y = (!over_canvas) ? (scroll_y * 18.0f) : 0.0f;
+    Clay_UpdateScrollContainers(is_compact && active_slider_ < 0 && !dragging_split_,
+                                Clay_Vector2{ 0.0f, ui_scroll_y }, dt);
 
     Clay_BeginLayout();
 
@@ -583,12 +595,12 @@ void EatsTraceUI::update_and_render(AppState& state,
             CLAY_AUTO_ID({
                 .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .layoutDirection = CLAY_LEFT_TO_RIGHT }
             }) {
-                CLAY_TEXT(make_clay_str(frame_strings_, label), CLAY_TEXT_CONFIG({ .textColor = kColMuted, .fontSize = 16 }));
+                CLAY_TEXT(make_clay_str(frame_strings_, label), CLAY_TEXT_CONFIG({ .textColor = kColMuted, .fontSize = 15 }));
                 CLAY_AUTO_ID({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1) } } }) {}
-                CLAY_TEXT(make_clay_str(frame_strings_, val_text), CLAY_TEXT_CONFIG({ .textColor = kColText, .fontSize = 16 }));
+                CLAY_TEXT(make_clay_str(frame_strings_, val_text), CLAY_TEXT_CONFIG({ .textColor = kColText, .fontSize = 15 }));
             }
             CLAY(track_id, {
-                .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(14) }, .padding = { 2, 2, 2, 2 } },
+                .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(track_h) }, .padding = { 3, 3, 2, 2 } },
                 .backgroundColor = kColTrack,
                 .cornerRadius = CLAY_CORNER_RADIUS(4),
                 .border = { .color = (active_slider_ == slider_idx) ? kColAccent : kColBorder, .width = { 1, 1, 1, 1, 0 } }
@@ -609,7 +621,7 @@ void EatsTraceUI::update_and_render(AppState& state,
         if (clicked_id(eid)) on_click();
         CLAY(eid, {
             .layout = {
-                .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(26) },
+                .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(btn_h) },
                 .padding = { 8, 8, 0, 0 },
                 .childAlignment = { .x = CLAY_ALIGN_X_LEFT, .y = CLAY_ALIGN_Y_CENTER }
             },
@@ -619,8 +631,201 @@ void EatsTraceUI::update_and_render(AppState& state,
         }) {
             CLAY_TEXT(make_clay_str(frame_strings_, label), CLAY_TEXT_CONFIG({
                 .textColor = active ? kColText : kColMuted,
-                .fontSize = 16
+                .fontSize = 15
             }));
+        }
+    };
+
+    auto emit_tab_pill = [&](const char* id_str, const char* label, bool active, auto on_click) {
+        Clay_ElementId tid = Clay_GetElementId(make_clay_str(frame_strings_, id_str));
+        const bool hov = Clay_PointerOver(tid);
+        if (clicked_id(tid)) on_click();
+        CLAY(tid, {
+            .layout = {
+                .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(30) },
+                .padding = { 4, 4, 0, 0 },
+                .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER }
+            },
+            .backgroundColor = active ? kColAccentBg : (hov ? kColCardHover : kColTrack),
+            .cornerRadius = CLAY_CORNER_RADIUS(4),
+            .border = { .color = active ? kColAccent : kColBorder, .width = { 1, 1, 1, 1, 0 } }
+        }) {
+            CLAY_TEXT(make_clay_str(frame_strings_, label), CLAY_TEXT_CONFIG({
+                .textColor = active ? kColText : kColMuted,
+                .fontSize = 14
+            }));
+        }
+    };
+
+    // Shared control groups (used by both Desktop Sidebar and Mobile Bottom Sheet)
+    auto emit_presets_section = [&]() {
+        CLAY_TEXT(CLAY_STRING("STYLE PRESET"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 15 }));
+        auto preset_row = [&](eatstrace::TracePreset p0, const char* n0, eatstrace::TracePreset p1, const char* n1) {
+            CLAY_AUTO_ID({
+                .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .childGap = 6, .layoutDirection = CLAY_LEFT_TO_RIGHT }
+            }) {
+                auto pbtn = [&](eatstrace::TracePreset p, const char* name) {
+                    Clay_ElementId pid = Clay_GetElementId(make_clay_str(frame_strings_, std::string("Preset_") + name));
+                    const bool active = (state.opts.preset == p);
+                    const bool hov = Clay_PointerOver(pid);
+                    if (clicked_id(pid)) state.apply_preset(p);
+                    CLAY(pid, {
+                        .layout = {
+                            .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(is_compact ? 34.0f : 28.0f) },
+                            .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER }
+                        },
+                        .backgroundColor = active ? kColAccentBg : (hov ? kColCardHover : kColCard),
+                        .cornerRadius = CLAY_CORNER_RADIUS(5),
+                        .border = { .color = active ? kColAccent : kColBorder, .width = { 1, 1, 1, 1, 0 } }
+                    }) {
+                        CLAY_TEXT(make_clay_str(frame_strings_, name), CLAY_TEXT_CONFIG({
+                            .textColor = active ? kColText : kColMuted,
+                            .fontSize = 15
+                        }));
+                    }
+                };
+                pbtn(p0, n0);
+                pbtn(p1, n1);
+            }
+        };
+        preset_row(eatstrace::TracePreset::FlatVector,   "FLAT VECTOR", eatstrace::TracePreset::LowPoly,    "LOW-POLY");
+        preset_row(eatstrace::TracePreset::BadgeSticker, "BADGE",       eatstrace::TracePreset::Embroidery, "EMBROIDERY");
+
+        // Palette swatches
+        CLAY_TEXT(CLAY_STRING("TRACED PALETTE"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 15 }));
+        CLAY_AUTO_ID({
+            .layout = {
+                .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
+                .childGap = 4,
+                .layoutDirection = CLAY_LEFT_TO_RIGHT
+            }
+        }) {
+            const size_t max_swatches = std::min<size_t>(state.result.layers.size(), 12);
+            const float sw_sz = is_compact ? 22.0f : 18.0f;
+            for (size_t i = 0; i < max_swatches; ++i) {
+                const auto& c = state.result.layers[i].color;
+                Clay_Color sw = { c.r * 255.0f, c.g * 255.0f, c.b * 255.0f, 255.0f };
+                CLAY_AUTO_ID({
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(sw_sz), CLAY_SIZING_FIXED(sw_sz) } },
+                    .backgroundColor = sw,
+                    .cornerRadius = CLAY_CORNER_RADIUS(3),
+                    .border = { .color = kColBorder, .width = { 1, 1, 1, 1, 0 } }
+                }) {}
+            }
+        }
+    };
+
+    auto emit_trace_section = [&]() {
+        CLAY_TEXT(CLAY_STRING("TRACE SETTINGS"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 15 }));
+
+        char vbuf[32];
+        std::snprintf(vbuf, sizeof(vbuf), "%d", state.opts.max_colors);
+        slider_row(0, "COLORS", vbuf, (state.opts.max_colors - 2.0f) / 22.0f, [&](float t) {
+            const int v = 2 + static_cast<int>(std::round(t * 22.0f));
+            if (v != state.opts.max_colors) { state.opts.max_colors = v; state.trace_dirty = true; }
+        });
+
+        std::snprintf(vbuf, sizeof(vbuf), "%d px", state.opts.max_image_dim);
+        slider_row(1, "MAX DIM", vbuf, (state.opts.max_image_dim - 256.0f) / 1280.0f, [&](float t) {
+            const int v = 256 + static_cast<int>(std::round(t * 10.0f)) * 128;
+            if (v != state.opts.max_image_dim) { state.opts.max_image_dim = v; state.trace_dirty = true; }
+        });
+
+        std::snprintf(vbuf, sizeof(vbuf), "%.2f", state.opts.bezier_error_mm);
+        slider_row(2, "CURVE FIT", vbuf, static_cast<float>((state.opts.bezier_error_mm - 0.05) / 0.55), [&](float t) {
+            const double v = 0.05 + static_cast<double>(t) * 0.55;
+            if (std::abs(v - state.opts.bezier_error_mm) > 0.008) {
+                state.opts.bezier_error_mm = v;
+                state.opts.simplify_tolerance_mm = v * 0.8;
+                state.trace_dirty = true;
+            }
+        });
+
+        std::snprintf(vbuf, sizeof(vbuf), "%.0f deg", state.opts.corner_angle_deg);
+        slider_row(3, "CORNER ANGLE", vbuf, static_cast<float>((state.opts.corner_angle_deg - 20.0) / 90.0), [&](float t) {
+            const double v = std::round(20.0 + static_cast<double>(t) * 90.0);
+            if (std::abs(v - state.opts.corner_angle_deg) >= 1.0) { state.opts.corner_angle_deg = v; state.trace_dirty = true; }
+        });
+
+        std::snprintf(vbuf, sizeof(vbuf), "%.2f mm", state.opts.seam_trap_mm);
+        slider_row(4, "SEAM TRAP", vbuf, static_cast<float>(state.opts.seam_trap_mm / 0.50), [&](float t) {
+            const double v = std::round(static_cast<double>(t) * 50.0) / 100.0;
+            if (std::abs(v - state.opts.seam_trap_mm) >= 0.009) { state.opts.seam_trap_mm = v; state.trace_dirty = true; }
+        });
+    };
+
+    auto emit_pipeline_section = [&]() {
+        CLAY_TEXT(CLAY_STRING("PIPELINE"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 15 }));
+
+        const bool is_bezier = (state.opts.curve_mode == eatstrace::CurveMode::CubicBezier);
+        toggle_btn("TglCurves", is_bezier ? "CURVES: CUBIC BEZIER" : "CURVES: STRAIGHT POLY", is_bezier, [&]() {
+            state.opts.curve_mode = is_bezier ? eatstrace::CurveMode::StraightLines : eatstrace::CurveMode::CubicBezier;
+            state.trace_dirty = true;
+        });
+
+        const char* flt_label = (state.opts.pre_filter == eatstrace::PreFilterMode::Bilateral) ? "FILTER: OKLAB BILATERAL"
+                              : (state.opts.pre_filter == eatstrace::PreFilterMode::Median3x3) ? "FILTER: 3X3 MEDIAN"
+                                                                                               : "FILTER: NONE";
+        toggle_btn("TglFilter", flt_label, state.opts.pre_filter != eatstrace::PreFilterMode::None, [&]() {
+            if (state.opts.pre_filter == eatstrace::PreFilterMode::Bilateral) state.opts.pre_filter = eatstrace::PreFilterMode::Median3x3;
+            else if (state.opts.pre_filter == eatstrace::PreFilterMode::Median3x3) state.opts.pre_filter = eatstrace::PreFilterMode::None;
+            else state.opts.pre_filter = eatstrace::PreFilterMode::Bilateral;
+            state.trace_dirty = true;
+        });
+
+        toggle_btn("TglBg", state.opts.remove_background ? "REMOVE BG: ON" : "REMOVE BG: OFF", state.opts.remove_background, [&]() {
+            state.opts.remove_background = !state.opts.remove_background;
+            state.trace_dirty = true;
+        });
+
+        toggle_btn("TglBacking", state.opts.backing_silhouette ? "BACKING LAYER: ON" : "BACKING LAYER: OFF", state.opts.backing_silhouette, [&]() {
+            state.opts.backing_silhouette = !state.opts.backing_silhouette;
+            state.trace_dirty = true;
+        });
+
+        toggle_btn("TglSubtract", state.opts.subtract_overlaps ? "SUBTRACT OVERLAPS: ON" : "SUBTRACT OVERLAPS: OFF", state.opts.subtract_overlaps, [&]() {
+            state.opts.subtract_overlaps = !state.opts.subtract_overlaps;
+            state.trace_dirty = true;
+        });
+    };
+
+    auto emit_canvas_viewport = [&]() {
+        CLAY(CLAY_ID("CanvasViewport"), {
+            .layout = {
+                .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) },
+                .padding = { is_compact ? uint16_t(8) : uint16_t(12), is_compact ? uint16_t(8) : uint16_t(12), 10, 10 },
+                .childGap = is_compact ? uint16_t(4) : uint16_t(6),
+                .layoutDirection = CLAY_LEFT_TO_RIGHT
+            },
+            .custom = { .customData = reinterpret_cast<void*>(static_cast<uintptr_t>(kCanvasCustomTag)) }
+        }) {
+            auto view_btn = [&](const char* id_str, const char* label, bool active, auto on_click) {
+                Clay_ElementId vid = Clay_GetElementId(make_clay_str(frame_strings_, id_str));
+                const bool hov = Clay_PointerOver(vid);
+                if (clicked_id(vid)) on_click();
+                const uint16_t pad_x = is_compact ? 7 : 10;
+                CLAY(vid, {
+                    .layout = {
+                        .sizing = { CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(btn_h) },
+                        .padding = { pad_x, pad_x, 0, 0 },
+                        .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER }
+                    },
+                    .backgroundColor = active ? kColAccentBg : (hov ? kColCardHover : Clay_Color{ 24, 28, 38, 220 }),
+                    .cornerRadius = CLAY_CORNER_RADIUS(4),
+                    .border = { .color = active ? kColAccent : kColBorder, .width = { 1, 1, 1, 1, 0 } }
+                }) {
+                    CLAY_TEXT(make_clay_str(frame_strings_, label), CLAY_TEXT_CONFIG({
+                        .textColor = active ? kColText : kColMuted,
+                        .fontSize = is_compact ? uint16_t(14) : uint16_t(16)
+                    }));
+                }
+            };
+
+            view_btn("ViewSplit",  "SPLIT",                     state.view_mode == ViewMode::Split,  [&]() { state.view_mode = ViewMode::Split; });
+            view_btn("ViewVector", is_compact ? "VEC" : "VECTOR", state.view_mode == ViewMode::Vector, [&]() { state.view_mode = ViewMode::Vector; });
+            view_btn("ViewRaster", is_compact ? "RAS" : "RASTER", state.view_mode == ViewMode::Raster, [&]() { state.view_mode = ViewMode::Raster; });
+            view_btn("ViewWire",   "WIRE",                      state.show_wireframe,                [&]() { state.show_wireframe = !state.show_wireframe; });
+            view_btn("ViewReset",  "100%",                      false,                               [&]() { state.reset_view(); });
         }
     };
 
@@ -633,24 +838,29 @@ void EatsTraceUI::update_and_render(AppState& state,
         CLAY(CLAY_ID("Topbar"), {
             .layout = {
                 .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(48) },
-                .padding = { 14, 14, 0, 0 },
-                .childGap = 10,
+                .padding = { is_compact ? uint16_t(8) : uint16_t(14), is_compact ? uint16_t(8) : uint16_t(14), 0, 0 },
+                .childGap = is_compact ? uint16_t(6) : uint16_t(10),
                 .childAlignment = { .x = CLAY_ALIGN_X_LEFT, .y = CLAY_ALIGN_Y_CENTER },
                 .layoutDirection = CLAY_LEFT_TO_RIGHT
             },
             .backgroundColor = kColTopbar,
             .border = { .color = kColBorder, .width = { 0, 0, 0, 1, 0 } }
         }) {
-            CLAY_TEXT(CLAY_STRING("EATSTRACE"), CLAY_TEXT_CONFIG({ .textColor = kColAccentHi, .fontSize = 18 }));
+            CLAY_TEXT(CLAY_STRING("EATSTRACE"), CLAY_TEXT_CONFIG({
+                .textColor = kColAccentHi,
+                .fontSize = is_compact ? uint16_t(16) : uint16_t(18)
+            }));
 
-            char stats_buf[160];
-            std::snprintf(stats_buf, sizeof(stats_buf), "%s  |  %dx%d  |  %zu layers  |  %.1f KB  |  %.0f ms",
-                          state.image_name.c_str(),
-                          state.image_w, state.image_h,
-                          state.result.layers.size(),
-                          static_cast<double>(state.svg_text.size()) / 1024.0,
-                          state.trace_ms);
-            CLAY_TEXT(make_clay_str(frame_strings_, stats_buf), CLAY_TEXT_CONFIG({ .textColor = kColMuted, .fontSize = 16 }));
+            if (!is_compact) {
+                char stats_buf[160];
+                std::snprintf(stats_buf, sizeof(stats_buf), "%s  |  %dx%d  |  %zu layers  |  %.1f KB  |  %.0f ms",
+                              state.image_name.c_str(),
+                              state.image_w, state.image_h,
+                              state.result.layers.size(),
+                              static_cast<double>(state.svg_text.size()) / 1024.0,
+                              state.trace_ms);
+                CLAY_TEXT(make_clay_str(frame_strings_, stats_buf), CLAY_TEXT_CONFIG({ .textColor = kColMuted, .fontSize = 16 }));
+            }
 
             CLAY_AUTO_ID({ .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1) } } }) {}
 
@@ -660,204 +870,117 @@ void EatsTraceUI::update_and_render(AppState& state,
                 if (clicked_id(bid)) actions_.push({ act });
                 Clay_Color bg = primary ? (hov ? kColAccentHi : kColAccent) : (hov ? kColCardHover : kColCard);
                 Clay_Color fg = primary ? Clay_Color{ 14, 18, 26, 255 } : kColText;
+                const uint16_t pad_x = is_compact ? 8 : 12;
                 CLAY(bid, {
                     .layout = {
-                        .sizing = { CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(30) },
-                        .padding = { 12, 12, 0, 0 },
+                        .sizing = { CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(top_btn_h) },
+                        .padding = { pad_x, pad_x, 0, 0 },
                         .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER }
                     },
                     .backgroundColor = bg,
                     .cornerRadius = CLAY_CORNER_RADIUS(5),
                     .border = { .color = primary ? kColAccentHi : kColBorder, .width = { 1, 1, 1, 1, 0 } }
                 }) {
-                    CLAY_TEXT(make_clay_str(frame_strings_, txt), CLAY_TEXT_CONFIG({ .textColor = fg, .fontSize = 16 }));
+                    CLAY_TEXT(make_clay_str(frame_strings_, txt), CLAY_TEXT_CONFIG({
+                        .textColor = fg,
+                        .fontSize = is_compact ? uint16_t(14) : uint16_t(16)
+                    }));
                 }
             };
 
-            top_btn("BtnOpen", "OPEN IMAGE", false, UIActionKind::OpenImage);
-            top_btn("BtnCopy", "COPY SVG",   false, UIActionKind::CopySvg);
-            top_btn("BtnSave", "SAVE .SVG",  true,  UIActionKind::SaveSvg);
+            top_btn("BtnOpen", is_compact ? "OPEN" : "OPEN IMAGE", false, UIActionKind::OpenImage);
+            top_btn("BtnCopy", is_compact ? "COPY" : "COPY SVG",   false, UIActionKind::CopySvg);
+            top_btn("BtnSave", is_compact ? "SVG"  : "SAVE .SVG",  true,  UIActionKind::SaveSvg);
         }
 
-        // --- Workspace (Sidebar + Canvas) ---
+        // --- Workspace (Desktop: Sidebar + Canvas | Mobile: Canvas + Tabbed Bottom Sheet) ---
         CLAY(CLAY_ID("Workspace"), {
-            .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) }, .layoutDirection = CLAY_LEFT_TO_RIGHT }
-        }) {
-            // Left Sidebar
-            CLAY(CLAY_ID("Sidebar"), {
-                .layout = {
-                    .sizing = { CLAY_SIZING_FIXED(284), CLAY_SIZING_GROW(0) },
-                    .padding = { 12, 12, 12, 12 },
-                    .childGap = 10,
-                    .layoutDirection = CLAY_TOP_TO_BOTTOM
-                },
-                .backgroundColor = kColPanel,
-                .border = { .color = kColBorder, .width = { 0, 1, 0, 0, 0 } }
-            }) {
-                // Presets
-                CLAY_TEXT(CLAY_STRING("STYLE PRESET"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 16 }));
-                auto preset_row = [&](eatstrace::TracePreset p0, const char* n0, eatstrace::TracePreset p1, const char* n1) {
-                    CLAY_AUTO_ID({
-                        .layout = { .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) }, .childGap = 6, .layoutDirection = CLAY_LEFT_TO_RIGHT }
-                    }) {
-                        auto pbtn = [&](eatstrace::TracePreset p, const char* name) {
-                            Clay_ElementId pid = Clay_GetElementId(make_clay_str(frame_strings_, std::string("Preset_") + name));
-                            const bool active = (state.opts.preset == p);
-                            const bool hov = Clay_PointerOver(pid);
-                            if (clicked_id(pid)) state.apply_preset(p);
-                            CLAY(pid, {
-                                .layout = {
-                                    .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(28) },
-                                    .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER }
-                                },
-                                .backgroundColor = active ? kColAccentBg : (hov ? kColCardHover : kColCard),
-                                .cornerRadius = CLAY_CORNER_RADIUS(5),
-                                .border = { .color = active ? kColAccent : kColBorder, .width = { 1, 1, 1, 1, 0 } }
-                            }) {
-                                CLAY_TEXT(make_clay_str(frame_strings_, name), CLAY_TEXT_CONFIG({
-                                    .textColor = active ? kColText : kColMuted,
-                                    .fontSize = 16
-                                }));
-                            }
-                        };
-                        pbtn(p0, n0);
-                        pbtn(p1, n1);
-                    }
-                };
-                preset_row(eatstrace::TracePreset::FlatVector,   "FLAT VECTOR", eatstrace::TracePreset::LowPoly,    "LOW-POLY");
-                preset_row(eatstrace::TracePreset::BadgeSticker, "BADGE",       eatstrace::TracePreset::Embroidery, "EMBROIDERY");
-
-                // Sliders
-                CLAY_TEXT(CLAY_STRING("TRACE SETTINGS"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 16 }));
-
-                char vbuf[32];
-                std::snprintf(vbuf, sizeof(vbuf), "%d", state.opts.max_colors);
-                slider_row(0, "COLORS", vbuf, (state.opts.max_colors - 2.0f) / 22.0f, [&](float t) {
-                    const int v = 2 + static_cast<int>(std::round(t * 22.0f));
-                    if (v != state.opts.max_colors) { state.opts.max_colors = v; state.trace_dirty = true; }
-                });
-
-                std::snprintf(vbuf, sizeof(vbuf), "%d px", state.opts.max_image_dim);
-                slider_row(1, "MAX DIM", vbuf, (state.opts.max_image_dim - 256.0f) / 1280.0f, [&](float t) {
-                    const int v = 256 + static_cast<int>(std::round(t * 10.0f)) * 128;
-                    if (v != state.opts.max_image_dim) { state.opts.max_image_dim = v; state.trace_dirty = true; }
-                });
-
-                std::snprintf(vbuf, sizeof(vbuf), "%.2f", state.opts.bezier_error_mm);
-                slider_row(2, "CURVE FIT", vbuf, static_cast<float>((state.opts.bezier_error_mm - 0.05) / 0.55), [&](float t) {
-                    const double v = 0.05 + static_cast<double>(t) * 0.55;
-                    if (std::abs(v - state.opts.bezier_error_mm) > 0.008) {
-                        state.opts.bezier_error_mm = v;
-                        state.opts.simplify_tolerance_mm = v * 0.8;
-                        state.trace_dirty = true;
-                    }
-                });
-
-                std::snprintf(vbuf, sizeof(vbuf), "%.0f deg", state.opts.corner_angle_deg);
-                slider_row(3, "CORNER ANGLE", vbuf, static_cast<float>((state.opts.corner_angle_deg - 20.0) / 90.0), [&](float t) {
-                    const double v = std::round(20.0 + static_cast<double>(t) * 90.0);
-                    if (std::abs(v - state.opts.corner_angle_deg) >= 1.0) { state.opts.corner_angle_deg = v; state.trace_dirty = true; }
-                });
-
-                std::snprintf(vbuf, sizeof(vbuf), "%.2f mm", state.opts.seam_trap_mm);
-                slider_row(4, "SEAM TRAP", vbuf, static_cast<float>(state.opts.seam_trap_mm / 0.50), [&](float t) {
-                    const double v = std::round(static_cast<double>(t) * 50.0) / 100.0;
-                    if (std::abs(v - state.opts.seam_trap_mm) >= 0.009) { state.opts.seam_trap_mm = v; state.trace_dirty = true; }
-                });
-
-                // Mode toggles
-                CLAY_TEXT(CLAY_STRING("PIPELINE"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 16 }));
-
-                const bool is_bezier = (state.opts.curve_mode == eatstrace::CurveMode::CubicBezier);
-                toggle_btn("TglCurves", is_bezier ? "CURVES: CUBIC BEZIER" : "CURVES: STRAIGHT POLY", is_bezier, [&]() {
-                    state.opts.curve_mode = is_bezier ? eatstrace::CurveMode::StraightLines : eatstrace::CurveMode::CubicBezier;
-                    state.trace_dirty = true;
-                });
-
-                const char* flt_label = (state.opts.pre_filter == eatstrace::PreFilterMode::Bilateral) ? "FILTER: OKLAB BILATERAL"
-                                      : (state.opts.pre_filter == eatstrace::PreFilterMode::Median3x3) ? "FILTER: 3X3 MEDIAN"
-                                                                                                       : "FILTER: NONE";
-                toggle_btn("TglFilter", flt_label, state.opts.pre_filter != eatstrace::PreFilterMode::None, [&]() {
-                    if (state.opts.pre_filter == eatstrace::PreFilterMode::Bilateral) state.opts.pre_filter = eatstrace::PreFilterMode::Median3x3;
-                    else if (state.opts.pre_filter == eatstrace::PreFilterMode::Median3x3) state.opts.pre_filter = eatstrace::PreFilterMode::None;
-                    else state.opts.pre_filter = eatstrace::PreFilterMode::Bilateral;
-                    state.trace_dirty = true;
-                });
-
-                toggle_btn("TglBg", state.opts.remove_background ? "REMOVE BG: ON" : "REMOVE BG: OFF", state.opts.remove_background, [&]() {
-                    state.opts.remove_background = !state.opts.remove_background;
-                    state.trace_dirty = true;
-                });
-
-                toggle_btn("TglBacking", state.opts.backing_silhouette ? "BACKING LAYER: ON" : "BACKING LAYER: OFF", state.opts.backing_silhouette, [&]() {
-                    state.opts.backing_silhouette = !state.opts.backing_silhouette;
-                    state.trace_dirty = true;
-                });
-
-                toggle_btn("TglSubtract", state.opts.subtract_overlaps ? "SUBTRACT OVERLAPS: ON" : "SUBTRACT OVERLAPS: OFF", state.opts.subtract_overlaps, [&]() {
-                    state.opts.subtract_overlaps = !state.opts.subtract_overlaps;
-                    state.trace_dirty = true;
-                });
-
-                // Palette swatches
-                CLAY_TEXT(CLAY_STRING("TRACED PALETTE"), CLAY_TEXT_CONFIG({ .textColor = kColAccent, .fontSize = 16 }));
-                CLAY_AUTO_ID({
-                    .layout = {
-                        .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0) },
-                        .childGap = 4,
-                        .layoutDirection = CLAY_LEFT_TO_RIGHT
-                    }
-                }) {
-                    const size_t max_swatches = std::min<size_t>(state.result.layers.size(), 12);
-                    for (size_t i = 0; i < max_swatches; ++i) {
-                        const auto& c = state.result.layers[i].color;
-                        Clay_Color sw = { c.r * 255.0f, c.g * 255.0f, c.b * 255.0f, 255.0f };
-                        CLAY_AUTO_ID({
-                            .layout = { .sizing = { CLAY_SIZING_FIXED(18), CLAY_SIZING_FIXED(18) } },
-                            .backgroundColor = sw,
-                            .cornerRadius = CLAY_CORNER_RADIUS(3),
-                            .border = { .color = kColBorder, .width = { 1, 1, 1, 1, 0 } }
-                        }) {}
-                    }
-                }
+            .layout = {
+                .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) },
+                .layoutDirection = is_compact ? CLAY_TOP_TO_BOTTOM : CLAY_LEFT_TO_RIGHT
             }
+        }) {
+            if (!is_compact) {
+                // Desktop: Scrollable Left Sidebar
+                CLAY(CLAY_ID("Sidebar"), {
+                    .layout = {
+                        .sizing = { CLAY_SIZING_FIXED(284), CLAY_SIZING_GROW(0) },
+                        .padding = { 12, 12, 12, 12 },
+                        .childGap = 10,
+                        .layoutDirection = CLAY_TOP_TO_BOTTOM
+                    },
+                    .backgroundColor = kColPanel,
+                    .clip = { .vertical = true, .childOffset = Clay_GetScrollOffset() },
+                    .border = { .color = kColBorder, .width = { 0, 1, 0, 0, 0 } }
+                }) {
+                    emit_presets_section();
+                    emit_trace_section();
+                    emit_pipeline_section();
+                }
 
-            // Main Canvas Viewport (custom render command + floating view toolbar)
-            CLAY(CLAY_ID("CanvasViewport"), {
-                .layout = {
-                    .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) },
-                    .padding = { 12, 12, 10, 10 },
-                    .childGap = 6,
-                    .layoutDirection = CLAY_LEFT_TO_RIGHT
-                },
-                .custom = { .customData = reinterpret_cast<void*>(static_cast<uintptr_t>(kCanvasCustomTag)) }
-            }) {
-                auto view_btn = [&](const char* id_str, const char* label, bool active, auto on_click) {
-                    Clay_ElementId vid = Clay_GetElementId(make_clay_str(frame_strings_, id_str));
-                    const bool hov = Clay_PointerOver(vid);
-                    if (clicked_id(vid)) on_click();
-                    CLAY(vid, {
+                emit_canvas_viewport();
+            } else {
+                // Mobile: Full-Width Canvas on Top
+                emit_canvas_viewport();
+
+                // Mobile: Tab Bar + Collapse Toggle
+                CLAY(CLAY_ID("MobileTabBar"), {
+                    .layout = {
+                        .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(38) },
+                        .padding = { 6, 6, 4, 4 },
+                        .childGap = 4,
+                        .childAlignment = { .x = CLAY_ALIGN_X_LEFT, .y = CLAY_ALIGN_Y_CENTER },
+                        .layoutDirection = CLAY_LEFT_TO_RIGHT
+                    },
+                    .backgroundColor = kColTopbar,
+                    .border = { .color = kColBorder, .width = { 0, 0, 1, 1, 0 } }
+                }) {
+                    emit_tab_pill("TabPresets", "PRESETS",
+                                  !state.mobile_sheet_collapsed && state.mobile_tab == MobileTab::Presets,
+                                  [&]() { state.mobile_tab = MobileTab::Presets; state.mobile_sheet_collapsed = false; });
+                    emit_tab_pill("TabTrace", "TRACE",
+                                  !state.mobile_sheet_collapsed && state.mobile_tab == MobileTab::Trace,
+                                  [&]() { state.mobile_tab = MobileTab::Trace; state.mobile_sheet_collapsed = false; });
+                    emit_tab_pill("TabPipe", "PIPELINE",
+                                  !state.mobile_sheet_collapsed && state.mobile_tab == MobileTab::Pipeline,
+                                  [&]() { state.mobile_tab = MobileTab::Pipeline; state.mobile_sheet_collapsed = false; });
+
+                    Clay_ElementId tgid = CLAY_ID("TabToggle");
+                    const bool hov = Clay_PointerOver(tgid);
+                    if (clicked_id(tgid)) state.mobile_sheet_collapsed = !state.mobile_sheet_collapsed;
+                    CLAY(tgid, {
                         .layout = {
-                            .sizing = { CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(26) },
-                            .padding = { 10, 10, 0, 0 },
+                            .sizing = { CLAY_SIZING_FIXED(34), CLAY_SIZING_FIXED(30) },
                             .childAlignment = { .x = CLAY_ALIGN_X_CENTER, .y = CLAY_ALIGN_Y_CENTER }
                         },
-                        .backgroundColor = active ? kColAccentBg : (hov ? kColCardHover : Clay_Color{ 24, 28, 38, 220 }),
+                        .backgroundColor = hov ? kColCardHover : kColCard,
                         .cornerRadius = CLAY_CORNER_RADIUS(4),
-                        .border = { .color = active ? kColAccent : kColBorder, .width = { 1, 1, 1, 1, 0 } }
+                        .border = { .color = kColBorder, .width = { 1, 1, 1, 1, 0 } }
                     }) {
-                        CLAY_TEXT(make_clay_str(frame_strings_, label), CLAY_TEXT_CONFIG({
-                            .textColor = active ? kColText : kColMuted,
-                            .fontSize = 16
-                        }));
+                        CLAY_TEXT(make_clay_str(frame_strings_, state.mobile_sheet_collapsed ? "^" : "v"),
+                                  CLAY_TEXT_CONFIG({ .textColor = kColText, .fontSize = 14 }));
                     }
-                };
+                }
 
-                view_btn("ViewSplit",  "SPLIT",  state.view_mode == ViewMode::Split,  [&]() { state.view_mode = ViewMode::Split; });
-                view_btn("ViewVector", "VECTOR", state.view_mode == ViewMode::Vector, [&]() { state.view_mode = ViewMode::Vector; });
-                view_btn("ViewRaster", "RASTER", state.view_mode == ViewMode::Raster, [&]() { state.view_mode = ViewMode::Raster; });
-                view_btn("ViewWire",   "WIRE",   state.show_wireframe,                [&]() { state.show_wireframe = !state.show_wireframe; });
-                view_btn("ViewReset",  "100%",   false,                               [&]() { state.reset_view(); });
+                // Mobile: Collapsible Scrollable Bottom Sheet
+                if (!state.mobile_sheet_collapsed) {
+                    CLAY(CLAY_ID("BottomSheet"), {
+                        .layout = {
+                            .sizing = { CLAY_SIZING_GROW(0), CLAY_SIZING_PERCENT(0.42f) },
+                            .padding = { 10, 10, 10, 10 },
+                            .childGap = 8,
+                            .layoutDirection = CLAY_TOP_TO_BOTTOM
+                        },
+                        .backgroundColor = kColPanel,
+                        .clip = { .vertical = true, .childOffset = Clay_GetScrollOffset() }
+                    }) {
+                        switch (state.mobile_tab) {
+                            case MobileTab::Presets:  emit_presets_section();  break;
+                            case MobileTab::Trace:    emit_trace_section();    break;
+                            case MobileTab::Pipeline: emit_pipeline_section(); break;
+                        }
+                    }
+                }
             }
         }
     }
